@@ -46,17 +46,17 @@ struct VoltageHistory {
 }
 
 func voltageChangeText(_ samples: [VoltageSample]) -> String {
-    guard let last = samples.last else { return "等待连续采样" }
+    guard let last = samples.last else { return "Waiting for continuous samples" }
     let run = samples.filter { $0.segment == last.segment && last.date.timeIntervalSince($0.date) <= 3600 }
     guard let first = run.first, last.date.timeIntervalSince(first.date) >= 300 else {
-        return "正在积累趋势 · 短时波动不代表电量变化"
+        return "Building trend · short swings are not battery changes"
     }
     let early = run.filter { $0.date.timeIntervalSince(first.date) <= 60 }.map(\.millivolts).sorted()
     let late = run.filter { last.date.timeIntervalSince($0.date) <= 60 }.map(\.millivolts).sorted()
-    guard early.count >= 2, late.count >= 2 else { return "等待更多连续采样" }
+    guard early.count >= 2, late.count >= 2 else { return "Waiting for more continuous samples" }
     let delta = late[late.count / 2] - early[early.count / 2]
     let minutes = Int(last.date.timeIntervalSince(first.date) / 60)
-    return "约 \(minutes) 分钟采样变化 \(delta > 0 ? "+" : "")\(delta) mV · 非容量变化"
+    return "\(delta > 0 ? "+" : "")\(delta) mV over about \(minutes) min · not a capacity change"
 }
 
 func testVoltageHistory() {

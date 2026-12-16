@@ -6,12 +6,12 @@ enum LightFailure: Error, LocalizedError {
     case unavailable, timeout, invalid, changed, writeFailed, verification
     var errorDescription: String? {
         switch self {
-        case .unavailable: return "键盘未连接"
-        case .timeout: return "键盘暂未回应，按键唤醒后重试"
-        case .invalid: return "暂不支持这台键盘的灯光设置"
-        case .changed: return "连接已切换，请重试"
-        case .writeFailed: return "发送失败，请重试"
-        case .verification: return "未确认修改成功，请刷新后重试"
+        case .unavailable: return "Keyboard not connected"
+        case .timeout: return "Keyboard not responding, press a key and retry"
+        case .invalid: return "Lighting on this keyboard isn't supported"
+        case .changed: return "Connection changed, please retry"
+        case .writeFailed: return "Send failed, please retry"
+        case .verification: return "Couldn't confirm the change, refresh and retry"
         }
     }
 }
@@ -19,8 +19,8 @@ enum LightFailure: Error, LocalizedError {
 enum LightProtocol {
     struct Effect { let id: Int; let name: String }
     static func effects(_ channel: Int) -> [Effect] {
-        let names = channel == 0 ? ["常亮", "呼吸", "霓虹", "波浪", "涟漪", "雨滴", "贪吃蛇", "按键亮起"]
-            : ["常亮", "呼吸", "霓虹", "波浪", "贪吃蛇"]
+        let names = channel == 0 ? ["Solid", "Breathing", "Neon", "Wave", "Ripple", "Raindrops", "Snake", "Reactive"]
+            : ["Solid", "Breathing", "Neon", "Wave", "Snake"]
         return names.enumerated().map { Effect(id: $0.offset + 1, name: $0.element) }
     }
     static func packet(_ command: UInt8, fields: [UInt8] = []) -> [UInt8] {
@@ -54,7 +54,7 @@ final class LightController: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var isUSB = false
     @Published private(set) var connected = false
-    @Published private(set) var message = "连接键盘后可调节灯光"
+    @Published private(set) var message = "Connect the keyboard to adjust lighting"
     @Published private(set) var settings: [[UInt8]] = []
     private var flags: [UInt8] = []
     private var device: IOHIDDevice?
@@ -62,7 +62,7 @@ final class LightController: ObservableObject {
     private var pending: (command: UInt8, continuation: CheckedContinuation<[UInt8], Error>)?
     private var deadline: DispatchWorkItem?
     private var job: Task<Void, Never>?
-    var transportLabel: String { connected ? (isUSB ? "有线" : "蓝牙") : "未连接" }
+    var transportLabel: String { connected ? (isUSB ? "Wired" : "Bluetooth") : "Not connected" }
     func isOn(_ channel: Int) -> Bool {
         ready && settings.count == 2 && flags.count == 64 && flags[channel + 1] == 0
             && settings[channel][1] != 0 && settings[channel][3] > 0
@@ -77,7 +77,7 @@ final class LightController: ObservableObject {
         oldPending?.continuation.resume(throwing: LightFailure.changed)
         device = new; isUSB = usb; connected = new != nil
         ready = false; busy = false; settings = []; flags = []
-        message = new == nil ? "连接键盘后可调节灯光" : "正在读取灯光…"
+        message = new == nil ? "Connect the keyboard to adjust lighting" : "Reading lighting…"
         if new != nil { refresh() }
     }
     func receive(_ payload: [UInt8]) {
@@ -156,7 +156,7 @@ final class LightController: ObservableObject {
         operation { [self] token in
             let (off, values) = try await snapshot(token)
             try check(token); flags = off; settings = values; ready = true
-            message = "直接控制键盘 · 修改后自动保存"
+            message = "Controls the keyboard directly · changes save automatically"
         }
     }
     enum Change { case enabled(Bool), brightness(Int), effect(Int) }
@@ -166,7 +166,7 @@ final class LightController: ObservableObject {
     private func change(_ change: Change, channel: Int) {
         guard ready, (0...1).contains(channel) else { return }
         operation { [self] token in
-            message = "正在应用…"
+            message = "Applying…"
             // Re-read before each write so another channel's state or a hardware
             // shortcut is not overwritten by this UI's cached settings.
             let (off, values) = try await snapshot(token)
@@ -205,7 +205,7 @@ final class LightController: ObservableObject {
             }
             let (verifiedOff, verifiedValues) = try await snapshot(token)
             try check(token); flags = verifiedOff; settings = verifiedValues; ready = true
-            message = "已保存"
+            message = "Saved"
         }
     }
 }

@@ -7,7 +7,7 @@ final class BatteryState: ObservableObject {
     @Published var percentage: Int?
     @Published var estimatedPercentage: Int?
     @Published var hasFullReference = false
-    @Published var calibrationMessage = "等待满电标定"
+    @Published var calibrationMessage = "Waiting for full-charge calibration"
     @Published var reported: Int?
     @Published var adcMillivolts: Int?
     @Published var samples: [VoltageSample] = []
@@ -17,7 +17,7 @@ final class BatteryState: ObservableObject {
     @Published var sleeping = false
     @Published var externalPower = false
     @Published var permissionRequired = false
-    @Published var message = "等待 Alice 蓝牙连接"
+    @Published var message = "Waiting for Alice Bluetooth connection"
     var fresh: Bool {
         connected && !sleeping && sampleConfirmed && adcMillivolts != nil && updated.map { Date().timeIntervalSince($0) < 150 } == true
     }
@@ -32,7 +32,13 @@ struct BatteryView: View {
     var quit: () -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hoveredEffect: Int?
+    // State is held without the @State macro so the app also builds with Command Line
+    // Tools alone, which ship without the SwiftUIMacros plugin on newer SDKs.
+    private var hoverState = State<Int?>(initialValue: nil)
+    private var hoveredEffect: Int? {
+        get { hoverState.wrappedValue }
+        nonmutating set { hoverState.wrappedValue = newValue }
+    }
     private let amber = Color(red: 0.79, green: 0.53, blue: 0.12)
     private var enabled: Bool { lights.isOn(0) }
     private var editable: Bool { lights.ready && !lights.busy }
@@ -60,8 +66,8 @@ struct BatteryView: View {
                 Divider().opacity(0.6)
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("灯光").font(.system(size: 15, weight: .semibold))
-                        Text(lights.busy ? "正在设置…" : (lights.ready ? (enabled ? "已开启" : "已关闭") : "等待连接"))
+                        Text("Lighting").font(.system(size: 15, weight: .semibold))
+                        Text(lights.busy ? "Setting…" : (lights.ready ? (enabled ? "On" : "Off") : "Waiting for connection"))
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -73,12 +79,12 @@ struct BatteryView: View {
                             .background(enabled ? amber.opacity(0.14) : surface, in: Circle())
                             .overlay(Circle().strokeBorder(enabled ? amber.opacity(0.25) : Color.primary.opacity(0.07)))
                     }.buttonStyle(.plain).disabled(!editable)
-                        .help(enabled ? "关闭灯光" : "开启灯光")
-                        .accessibilityLabel("灯光").accessibilityValue(enabled ? "开启" : "关闭")
+                        .help(enabled ? "Turn lighting off" : "Turn lighting on")
+                        .accessibilityLabel("Lighting").accessibilityValue(enabled ? "On" : "Off")
                 }
                 VStack(alignment: .leading, spacing: 9) {
                     HStack {
-                        Text("亮度").font(.system(size: 12, weight: .medium))
+                        Text("Brightness").font(.system(size: 12, weight: .medium))
                         Spacer()
                         Text(lights.ready ? "\(lights.brightness(0)) / 4" : "—")
                             .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
@@ -92,9 +98,9 @@ struct BatteryView: View {
                                         .fill(enabled && level <= lights.brightness(0) ? amber.opacity(0.35 + Double(level) * 0.15) : Color.primary.opacity(0.08))
                                         .frame(height: 24).frame(maxWidth: .infinity)
                                         .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.primary.opacity(0.04)))
-                                }.buttonStyle(.plain).help("亮度 \(level) / 4")
-                                    .accessibilityLabel("亮度 \(level) 档")
-                                    .accessibilityValue(level == lights.brightness(0) ? "已选择" : "未选择")
+                                }.buttonStyle(.plain).help("Brightness \(level) / 4")
+                                    .accessibilityLabel("Brightness level \(level)")
+                                    .accessibilityValue(level == lights.brightness(0) ? "Selected" : "Not selected")
                                     .disabled(!editable || !enabled)
                             }
                         }
@@ -103,64 +109,98 @@ struct BatteryView: View {
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("灯效").font(.system(size: 12, weight: .medium))
+                        Text("Effect").font(.system(size: 12, weight: .medium))
                         Spacer()
-                        Text("动画示意").font(.system(size: 10)).foregroundStyle(.secondary)
+                        Text("Preview").font(.system(size: 10)).foregroundStyle(.secondary)
                     }
                     TimelineView(.animation(minimumInterval: 1.0 / 20, paused: reduceMotion || !state.panelVisible || !enabled)) { timeline in
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 4), spacing: 7) {
                             ForEach(LightProtocol.effects(0), id: \.id) { effect in
                                 let selected = lights.ready && lights.effect(0) == effect.id
-                                let playing = enabled && !reduceMotion && (hoveredEffect == effect.id || (hoveredEffect == nil && selected))
-                                Button { lights.setEffect(effect.id, channel: 0) } label: {
-                                    VStack(spacing: 8) {
-                                        EffectKeys(effect: effect.id, time: playing ? timeline.date.timeIntervalSinceReferenceDate : 0.8)
-                                            .frame(height: 28).opacity(enabled ? 1 : 0.4)
-                                        Text(effect.name).font(.system(size: 11, weight: selected ? .semibold : .regular))
-                                            .foregroundStyle(selected ? Color.primary : Color.secondary)
-                                    }.frame(maxWidth: .infinity).padding(.vertical, 11).padding(.horizontal, 5)
-                                        .background(selected ? amber.opacity(0.09) : surface, in: RoundedRectangle(cornerRadius: 10))
-                                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? amber.opacity(0.65) : Color.primary.opacity(hoveredEffect == effect.id ? 0.18 : 0.05), lineWidth: selected ? 1.5 : 1))
-                                }.buttonStyle(.plain).disabled(!editable || !enabled)
-                                    .onHover { hoveredEffect = $0 ? effect.id : (hoveredEffect == effect.id ? nil : hoveredEffect) }
-                                    .accessibilityLabel("\(effect.name)灯效").accessibilityValue(selected ? "已选择" : "未选择")
+                                let hovered = hoveredEffect == effect.id
+                                let playing = enabled && !reduceMotion && (hovered || (hoveredEffect == nil && selected))
+                                EffectCell(effect: effect, selected: selected, hovered: hovered, enabled: enabled,
+                                           time: playing ? timeline.date.timeIntervalSinceReferenceDate : 0.8,
+                                           accent: amber, surface: surface) { lights.setEffect(effect.id, channel: 0) }
+                                    .disabled(!editable || !enabled)
+                                    .onHover { inside in
+                                        if inside { hoveredEffect = effect.id } else if hoveredEffect == effect.id { hoveredEffect = nil }
+                                    }
                             }
                         }
                     }
                     if lights.ready && !LightProtocol.effects(0).contains(where: { $0.id == lights.effect(0) }) {
-                        Text("当前使用其他灯效").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text("Another effect is active").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }
                 HStack(spacing: 8) {
                     if state.permissionRequired {
-                        Button("允许读取键盘", action: grantAccess).font(.system(size: 11))
+                        Button("Allow keyboard access", action: grantAccess).font(.system(size: 11))
                     } else {
                         Text(feedback).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
                     }
                     Spacer(minLength: 4)
                     Button(action: refresh) { Image(systemName: "arrow.clockwise").frame(width: 24, height: 24) }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).help("刷新").accessibilityLabel("刷新")
+                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Refresh").accessibilityLabel("Refresh")
                         .disabled(lights.busy)
                     Button(action: quit) { Image(systemName: "power").frame(width: 24, height: 24) }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).help("退出应用").accessibilityLabel("退出应用")
+                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Quit").accessibilityLabel("Quit")
                 }.frame(minHeight: 26)
             }.padding(20)
         }.scrollIndicators(.hidden)
             .background(scheme == .dark ? Color(nsColor: .windowBackgroundColor) : Color(red: 0.965, green: 0.965, blue: 0.975))
     }
     private var feedback: String {
-        if lights.busy { return "正在应用到键盘…" }
-        if lights.ready { return lights.message == "已保存" ? "已应用到键盘" : "选择灯效，即刻应用" }
+        if lights.busy { return "Applying to keyboard…" }
+        if lights.ready { return lights.message == "Saved" ? "Applied to keyboard" : "Pick an effect to apply it" }
         return lights.message
     }
     private var batteryCaption: String {
-        if state.permissionRequired { return "需要键盘读取权限" }
-        if state.fresh && state.estimatedPercentage != nil { return "估算剩余电量" }
-        if state.externalPower { return "外接供电中，拔线后更新电量" }
-        if !state.connected { return lights.isUSB ? "有线连接，切回蓝牙查看电量" : "等待蓝牙连接" }
-        if state.sleeping { return "键盘休眠，按键后更新" }
-        if !state.hasFullReference { return "等待电量标定" }
-        return "正在读取电量…"
+        if state.permissionRequired { return "Keyboard access required" }
+        if state.fresh && state.estimatedPercentage != nil { return "Estimated battery remaining" }
+        if state.externalPower { return "On external power, unplug to update battery" }
+        if !state.connected { return lights.isUSB ? "Wired, switch to Bluetooth to see battery" : "Waiting for Bluetooth" }
+        if state.sleeping { return "Keyboard asleep, press a key to update" }
+        if !state.hasFullReference { return "Waiting for battery calibration" }
+        return "Reading battery…"
+    }
+}
+
+/// One effect tile. Split out of BatteryView so the type checker can handle the panel.
+struct EffectCell: View {
+    let effect: LightProtocol.Effect
+    let selected: Bool
+    let hovered: Bool
+    let enabled: Bool
+    let time: Double
+    let accent: Color
+    let surface: Color
+    let action: () -> Void
+
+    var body: some View {
+        let weight: Font.Weight = selected ? .semibold : .regular
+        let textColor: Color = selected ? .primary : .secondary
+        let fill: Color = selected ? accent.opacity(0.09) : surface
+        let border: Color = selected ? accent.opacity(0.65) : Color.primary.opacity(hovered ? 0.18 : 0.05)
+        let borderWidth: CGFloat = selected ? 1.5 : 1
+        return Button(action: action) {
+            VStack(spacing: 8) {
+                EffectKeys(effect: effect.id, time: time)
+                    .frame(height: 28)
+                    .opacity(enabled ? 1 : 0.4)
+                Text(effect.name)
+                    .font(.system(size: 11, weight: weight))
+                    .foregroundStyle(textColor)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 11)
+            .padding(.horizontal, 5)
+            .background(fill, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(border, lineWidth: borderWidth))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(effect.name) effect")
+        .accessibilityValue(selected ? "Selected" : "Not selected")
     }
 }
 
@@ -209,6 +249,24 @@ struct EffectKeys: View {
     }
 }
 
+/// Shows the MU02 panel while an MU02 is connected, otherwise the Alice panel.
+@MainActor
+struct RootView: View {
+    @ObservedObject var state: BatteryState
+    @ObservedObject var lights: LightController
+    @ObservedObject var mu02: MU02Controller
+    var refresh: () -> Void
+    var grantAccess: () -> Void
+    var quit: () -> Void
+    var body: some View {
+        if mu02.connected {
+            MU02View(keyboard: mu02, quit: quit)
+        } else {
+            BatteryView(state: state, lights: lights, refresh: refresh, grantAccess: grantAccess, quit: quit)
+        }
+    }
+}
+
 final class DeviceSession {
     let device: IOHIDDevice
     var isUSB: Bool { (IOHIDDeviceGetProperty(device, kIOHIDProductIDKey as CFString) as? NSNumber)?.intValue == 0x5025 }
@@ -221,6 +279,10 @@ final class DeviceSession {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let state = BatteryState()
     let lights = LightController()
+    let mu02 = MU02Controller()
+    var mu02Device: IOHIDDevice?
+    let mu02Buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
+    var mu02Timer: Timer?
     let manager = IOHIDManagerCreate(kCFAllocatorDefault, 0)
     var sessions: [DeviceSession] = []
     var statusItem: NSStatusItem!
@@ -244,12 +306,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePopover)
-        statusItem.button?.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: "Mac-Akko 键盘电量")
+        statusItem.button?.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: "Mac-Akko keyboard battery")
         statusItem.button?.imagePosition = .imageLeading
         popover.behavior = .transient
         popover.delegate = self
         let panelHeight = min(CGFloat(510), (NSScreen.main?.visibleFrame.height ?? 800) - 48)
-        let host = NSHostingController(rootView: BatteryView(state: state, lights: lights,
+        let host = NSHostingController(rootView: RootView(state: state, lights: lights, mu02: mu02,
             refresh: { [weak self] in self?.query(); self?.lights.refresh() },
             grantAccess: { [weak self] in self?.requestAccess() }, quit: { NSApp.terminate(nil) })
             .frame(width: 344, height: panelHeight))
@@ -262,8 +324,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         voltageHistory.load()
         state.samples = voltageHistory.recent()
         updateDisplay()
-        // Match only the user's Alice Bluetooth product.
+        // Match the Alice Bluetooth product and the MU02 VIA raw HID interface.
         IOHIDManagerSetDeviceMatchingMultiple(manager, [
+            [kIOHIDVendorIDKey: MU02Protocol.vendorID, kIOHIDProductIDKey: MU02Protocol.productID,
+             kIOHIDPrimaryUsagePageKey: MU02Protocol.usagePage, kIOHIDPrimaryUsageKey: MU02Protocol.usage],
             [kIOHIDVendorIDKey: 0x3151, kIOHIDProductIDKey: 0x5027],
             [kIOHIDVendorIDKey: 0x3151, kIOHIDProductIDKey: 0x5025,
              kIOHIDPrimaryUsagePageKey: 0xffff, kIOHIDPrimaryUsageKey: 2]
@@ -281,11 +345,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let result = IOHIDManagerOpen(manager, 0)
         if result != kIOReturnSuccess || IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) != kIOHIDAccessTypeGranted {
             state.permissionRequired = true
-            state.message = "需要允许输入监控，才能读取电量"
+            state.message = "Allow Input Monitoring to read the battery"
             updateDisplay()
         }
         pollTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.query() } }
         displayTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.updateDisplay() } }
+        mu02Timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.mu02.refreshStatus() } }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wokeUp),
             name: NSWorkspace.didWakeNotification, object: nil)
         if CommandLine.arguments.contains("--show-panel") {
@@ -296,12 +361,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
+    func attachMU02(_ device: IOHIDDevice) {
+        if let current = mu02Device, CFEqual(current, device) { return }
+        guard IOHIDDeviceOpen(device, 0) == kIOReturnSuccess else {
+            state.permissionRequired = true
+            updateDisplay()
+            return
+        }
+        mu02Device = device
+        IOHIDDeviceRegisterInputReportCallback(device, mu02Buffer, 64, { context, result, _, _, _, data, count in
+            guard result == kIOReturnSuccess, count > 0, let context else { return }
+            let app = Unmanaged<AppDelegate>.fromOpaque(context).takeUnretainedValue()
+            let bytes = Array(UnsafeBufferPointer(start: data, count: min(count, 64)))
+            MainActor.assumeIsolated { app.mu02.receive(bytes) }
+        }, Unmanaged.passUnretained(self).toOpaque())
+        mu02.bind(device)
+        updateDisplay()
+    }
+
+    func detachMU02(_ device: IOHIDDevice) {
+        IOHIDDeviceRegisterInputReportCallback(device, mu02Buffer, 64, nil, nil)
+        IOHIDDeviceClose(device, 0)
+        mu02Device = nil
+        mu02.bind(nil)
+        updateDisplay()
+    }
+
     func attach(_ device: IOHIDDevice) {
+        if MU02Protocol.isMU02(device) { attachMU02(device); return }
         guard !sessions.contains(where: { CFEqual($0.device, device) }) else { return }
         let result = IOHIDDeviceOpen(device, 0)
         guard result == kIOReturnSuccess else {
             state.permissionRequired = true
-            state.message = "需要允许输入监控，才能读取电量"
+            state.message = "Allow Input Monitoring to read the battery"
             updateDisplay()
             return
         }
@@ -320,11 +412,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         updateLightDevice()
         state.connected = sessions.contains { !$0.isUSB }
         state.permissionRequired = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) != kIOHIDAccessTypeGranted
-        state.message = "正在读取键盘电量…"
+        state.message = "Reading keyboard battery…"
         query()
     }
 
     func detach(_ device: IOHIDDevice) {
+        if let current = mu02Device, CFEqual(current, device) { detachMU02(device); return }
         if let session = sessions.first(where: { CFEqual($0.device, device) }) {
             IOHIDDeviceRegisterInputReportCallback(device, session.buffer, 512, nil, nil)
         }
@@ -343,7 +436,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             state.sampleConfirmed = false
             voltageHistory.breakSegment()
             state.percentage = nil
-            state.message = "蓝牙未连接 · 等待自动重连"
+            state.message = "Bluetooth disconnected · waiting to reconnect"
         }
         updateDisplay()
     }
@@ -368,7 +461,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             success = success || result == kIOReturnSuccess
         }
         if !success {
-            state.message = "电量查询失败 · 将自动重试"
+            state.message = "Battery query failed · retrying automatically"
             state.updated = nil
             updateDisplay()
             return
@@ -376,7 +469,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         timeout = Timer.scheduledTimer(withTimeInterval: 4, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
             guard let self else { return }
-            self.state.message = "键盘暂未回应 · 将自动重试"
+            self.state.message = "Keyboard not responding · retrying automatically"
             self.state.updated = nil
             self.updateDisplay()
             }
@@ -394,7 +487,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             state.sampleConfirmed = false
             voltageHistory.breakSegment()
             state.sleeping = true
-            state.message = "键盘休眠 · 唤醒后自动读取"
+            state.message = "Keyboard asleep · reads after it wakes"
             previousTelemetry = nil
         case .reported(let percentage):
             state.externalPower = false
@@ -407,7 +500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             state.percentage = nil
             state.adcMillivolts = nil
             state.updated = Date()
-            state.message = "当前固件未提供原始电池采样"
+            state.message = "This firmware doesn't report raw battery samples"
             previousTelemetry = nil
         case .telemetry(let reading):
             state.externalPower = reading.supplyState != 0
@@ -422,20 +515,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 state.sampleConfirmed = false
                 voltageHistory.breakSegment()
                 state.percentage = nil
-                state.message = "外接供电中 · 电池采样暂停"
+                state.message = "On external power · battery sampling paused"
             } else if repeated {
-                state.message = "等待新的电池采样…"
+                state.message = "Waiting for a new battery sample…"
             } else if let previous = previousTelemetry, previous.supplyState == 0,
                       abs(previous.adcMillivolts - reading.adcMillivolts) <= 50 {
                 state.percentage = reading.estimatedPercentage
                 state.sampleConfirmed = true
                 voltageHistory.record(reading)
                 state.samples = voltageHistory.recent()
-                state.message = state.estimatedPercentage == nil ? (calibration.reference == nil ? "标定完成后启用百分比" : "采样超出标定范围 · 暂停估算") : "通用锂电估算 · 精度未经本电芯验证"
+                state.message = state.estimatedPercentage == nil ? (calibration.reference == nil ? "Percentage shows after calibration" : "Sample outside calibrated range · estimate paused") : "Generic lithium estimate · accuracy not verified for this cell"
             } else {
                 state.sampleConfirmed = false
                 state.percentage = nil
-                state.message = "正在核对电池采样…"
+                state.message = "Checking battery sample…"
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in MainActor.assumeIsolated { self?.query() } }
             }
             previousTelemetry = reading
@@ -452,15 +545,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
             NSWorkspace.shared.open(url)
         }
-        state.message = "允许 Alice 电量后，退出并重新打开应用"
+        state.message = "After allowing access, quit and reopen the app"
         updateDisplay()
     }
 
     func updateDisplay() {
         state.hasFullReference = calibration.reference != nil
-        let title = state.fresh && state.estimatedPercentage != nil ? " ≈\(state.estimatedPercentage!)%" : (calibration.reference == nil ? " 待标定" : " —")
+        let title = state.fresh && state.estimatedPercentage != nil ? " ≈\(state.estimatedPercentage!)%" : (calibration.reference == nil ? " Calibrate" : " —")
+        if mu02.connected {
+            statusItem?.button?.title = mu02.batteryValid ? " \(mu02.batteryText)" : " —"
+            statusItem?.button?.toolTip = "Akko MU02 · \(mu02.message)"
+            return
+        }
+        if let percent = MU02Bluetooth.batteryPercent() {
+            // MU02 on Bluetooth: no control channel, but macOS knows the battery level.
+            statusItem?.button?.title = " \(percent)%"
+            statusItem?.button?.toolTip = "Akko MU02 (Bluetooth) · battery \(percent)%. Connect by USB to change settings."
+            return
+        }
         statusItem?.button?.title = title
-        statusItem?.button?.toolTip = "Alice 电量 · \(state.message)"
+        statusItem?.button?.toolTip = "Alice battery · \(state.message)"
         let record: [String: Any] = [
             "connected": state.connected,
             "inputMonitoringPermissionRequired": state.permissionRequired,
@@ -514,6 +618,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if popover.isShown { popover.performClose(nil) }
         else {
             lights.refresh()
+            mu02.refreshStatus()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }
@@ -523,7 +628,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         pollTimer?.invalidate()
         calibrationTimer?.invalidate()
         displayTimer?.invalidate()
+        mu02Timer?.invalidate()
         timeout?.invalidate()
+        if let device = mu02Device {
+            IOHIDDeviceRegisterInputReportCallback(device, mu02Buffer, 64, nil, nil)
+            IOHIDDeviceClose(device, 0)
+        }
         for session in sessions {
             IOHIDDeviceRegisterInputReportCallback(session.device, session.buffer, 512, nil, nil)
             IOHIDDeviceClose(session.device, 0)
@@ -537,6 +647,7 @@ if CommandLine.arguments.contains("--self-test") {
     testLightProtocol()
     testVoltageHistory()
     testBatteryCalibration()
+    testMU02Protocol()
 } else if let flag = CommandLine.arguments.firstIndex(of: "--verify-fixtures"), CommandLine.arguments.count > flag + 1 {
     try verifyMachineFixtures(CommandLine.arguments[flag + 1])
 } else {
