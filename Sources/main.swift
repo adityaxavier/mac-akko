@@ -209,6 +209,24 @@ struct EffectKeys: View {
     }
 }
 
+/// Shows the MU02 panel while an MU02 is connected, otherwise the Alice panel.
+@MainActor
+struct RootView: View {
+    @ObservedObject var state: BatteryState
+    @ObservedObject var lights: LightController
+    @ObservedObject var mu02: MU02Controller
+    var refresh: () -> Void
+    var grantAccess: () -> Void
+    var quit: () -> Void
+    var body: some View {
+        if mu02.connected {
+            MU02View(keyboard: mu02, quit: quit)
+        } else {
+            BatteryView(state: state, lights: lights, refresh: refresh, grantAccess: grantAccess, quit: quit)
+        }
+    }
+}
+
 final class DeviceSession {
     let device: IOHIDDevice
     var isUSB: Bool { (IOHIDDeviceGetProperty(device, kIOHIDProductIDKey as CFString) as? NSNumber)?.intValue == 0x5025 }
@@ -221,6 +239,10 @@ final class DeviceSession {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let state = BatteryState()
     let lights = LightController()
+    let mu02 = MU02Controller()
+    var mu02Device: IOHIDDevice?
+    let mu02Buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
+    var mu02Timer: Timer?
     let manager = IOHIDManagerCreate(kCFAllocatorDefault, 0)
     var sessions: [DeviceSession] = []
     var statusItem: NSStatusItem!
@@ -249,7 +271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.behavior = .transient
         popover.delegate = self
         let panelHeight = min(CGFloat(510), (NSScreen.main?.visibleFrame.height ?? 800) - 48)
-        let host = NSHostingController(rootView: BatteryView(state: state, lights: lights,
+        let host = NSHostingController(rootView: RootView(state: state, lights: lights, mu02: mu02,
             refresh: { [weak self] in self?.query(); self?.lights.refresh() },
             grantAccess: { [weak self] in self?.requestAccess() }, quit: { NSApp.terminate(nil) })
             .frame(width: 344, height: panelHeight))
@@ -262,8 +284,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         voltageHistory.load()
         state.samples = voltageHistory.recent()
         updateDisplay()
-        // Match only the user's Alice Bluetooth product.
+        // Match the Alice Bluetooth product and the MU02 VIA raw HID interface.
         IOHIDManagerSetDeviceMatchingMultiple(manager, [
+            [kIOHIDVendorIDKey: MU02Protocol.vendorID, kIOHIDProductIDKey: MU02Protocol.productID,
+             kIOHIDPrimaryUsagePageKey: MU02Protocol.usagePage, kIOHIDPrimaryUsageKey: MU02Protocol.usage],
             [kIOHIDVendorIDKey: 0x3151, kIOHIDProductIDKey: 0x5027],
             [kIOHIDVendorIDKey: 0x3151, kIOHIDProductIDKey: 0x5025,
              kIOHIDPrimaryUsagePageKey: 0xffff, kIOHIDPrimaryUsageKey: 2]
@@ -286,6 +310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         pollTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.query() } }
         displayTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.updateDisplay() } }
+        mu02Timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.mu02.refreshStatus() } }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wokeUp),
             name: NSWorkspace.didWakeNotification, object: nil)
         if CommandLine.arguments.contains("--show-panel") {
@@ -296,7 +321,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
+    func attachMU02(_ device: IOHIDDevice) {
+        if let current = mu02Device, CFEqual(current, device) { return }
+        guard IOHIDDeviceOpen(device, 0) == kIOReturnSuccess else {
+            state.permissionRequired = true
+            updateDisplay()
+            return
+        }
+        mu02Device = device
+        IOHIDDeviceRegisterInputReportCallback(device, mu02Buffer, 64, { context, result, _, _, _, data, count in
+            guard result == kIOReturnSuccess, count > 0, let context else { return }
+            let app = Unmanaged<AppDelegate>.fromOpaque(context).takeUnretainedValue()
+            let bytes = Array(UnsafeBufferPointer(start: data, count: min(count, 64)))
+            MainActor.assumeIsolated { app.mu02.receive(bytes) }
+        }, Unmanaged.passUnretained(self).toOpaque())
+        mu02.bind(device)
+        updateDisplay()
+    }
+
+    func detachMU02(_ device: IOHIDDevice) {
+        IOHIDDeviceRegisterInputReportCallback(device, mu02Buffer, 64, nil, nil)
+        IOHIDDeviceClose(device, 0)
+        mu02Device = nil
+        mu02.bind(nil)
+        updateDisplay()
+    }
+
     func attach(_ device: IOHIDDevice) {
+        if MU02Protocol.isMU02(device) { attachMU02(device); return }
         guard !sessions.contains(where: { CFEqual($0.device, device) }) else { return }
         let result = IOHIDDeviceOpen(device, 0)
         guard result == kIOReturnSuccess else {
@@ -325,6 +377,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func detach(_ device: IOHIDDevice) {
+        if let current = mu02Device, CFEqual(current, device) { detachMU02(device); return }
         if let session = sessions.first(where: { CFEqual($0.device, device) }) {
             IOHIDDeviceRegisterInputReportCallback(device, session.buffer, 512, nil, nil)
         }
@@ -459,6 +512,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func updateDisplay() {
         state.hasFullReference = calibration.reference != nil
         let title = state.fresh && state.estimatedPercentage != nil ? " ≈\(state.estimatedPercentage!)%" : (calibration.reference == nil ? " 待标定" : " —")
+        if mu02.connected {
+            statusItem?.button?.title = mu02.batteryValid ? " \(mu02.batteryText)" : " —"
+            statusItem?.button?.toolTip = "Akko MU02 · \(mu02.message)"
+            return
+        }
         statusItem?.button?.title = title
         statusItem?.button?.toolTip = "Alice 电量 · \(state.message)"
         let record: [String: Any] = [
@@ -514,6 +572,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if popover.isShown { popover.performClose(nil) }
         else {
             lights.refresh()
+            mu02.refreshStatus()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }
@@ -523,7 +582,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         pollTimer?.invalidate()
         calibrationTimer?.invalidate()
         displayTimer?.invalidate()
+        mu02Timer?.invalidate()
         timeout?.invalidate()
+        if let device = mu02Device {
+            IOHIDDeviceRegisterInputReportCallback(device, mu02Buffer, 64, nil, nil)
+            IOHIDDeviceClose(device, 0)
+        }
         for session in sessions {
             IOHIDDeviceRegisterInputReportCallback(session.device, session.buffer, 512, nil, nil)
             IOHIDDeviceClose(session.device, 0)
@@ -537,6 +601,7 @@ if CommandLine.arguments.contains("--self-test") {
     testLightProtocol()
     testVoltageHistory()
     testBatteryCalibration()
+    testMU02Protocol()
 } else if let flag = CommandLine.arguments.firstIndex(of: "--verify-fixtures"), CommandLine.arguments.count > flag + 1 {
     try verifyMachineFixtures(CommandLine.arguments[flag + 1])
 } else {

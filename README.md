@@ -38,3 +38,16 @@ open build/Mac-Akko.app
 ## 许可
 
 [MIT](LICENSE) · [第三方许可](THIRD-PARTY-NOTICES.txt)
+
+## Akko MU02 (QMK firmware)
+
+Mac-Akko also controls an Akko MU02 running the QMK port in [adityaxavier/qmk_firmware](https://github.com/adityaxavier/qmk_firmware/tree/master/keyboards/akko/mu02) (`via` keymap). It talks to the keyboard over the VIA raw HID interface, so it works over USB and the 2.4G dongle (not Bluetooth), and does not need Input Monitoring for the MU02.
+
+When an MU02 is connected the panel shows:
+
+- battery level and charging state, also shown in the menu bar;
+- the connection (USB, 2.4G);
+- lighting on/off, brightness, speed, colour and effect;
+- how long the keyboard waits before sleeping on battery.
+
+All changes are saved on the keyboard.
