@@ -557,6 +557,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             statusItem?.button?.toolTip = "Akko MU02 · \(mu02.message)"
             return
         }
+        if let percent = MU02Bluetooth.batteryPercent() {
+            // MU02 on Bluetooth: no control channel, but macOS knows the battery level.
+            statusItem?.button?.title = " \(percent)%"
+            statusItem?.button?.toolTip = "Akko MU02 (Bluetooth) · battery \(percent)%. Connect by USB to change settings."
+            return
+        }
         statusItem?.button?.title = title
         statusItem?.button?.toolTip = "Alice battery · \(state.message)"
         let record: [String: Any] = [

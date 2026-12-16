@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import IOKit
 import IOKit.hid
 
 // Akko MU02 running the QMK port from adityaxavier/qmk_firmware (keyboards/akko/mu02).
@@ -571,4 +572,48 @@ func testMU02Protocol() {
     let getKey = MU02Protocol.packet([MU02Protocol.getKeycode, 2, 4, 1])
     precondition(MU02Protocol.matches(MU02Protocol.packet([0x04, 2, 4, 1, 0x00, 0x64]), getKey))
     print("PASS: MU02 VIA framing, reply matching and option tables")
+}
+
+/// Over Bluetooth the MU02 exposes no VIA channel, only keyboard/media/mouse. macOS still
+/// reads its battery level (BLE Battery Service) and publishes it in the I/O Registry as
+/// "BatteryPercent", so the app can show that without talking to the keyboard.
+enum MU02Bluetooth {
+    static func batteryPercent() -> Int? {
+        guard let matching = IOServiceMatching("IOHIDDevice") as NSMutableDictionary? else { return nil }
+        matching[kIOHIDVendorIDKey] = MU02Protocol.vendorID
+        matching[kIOHIDProductIDKey] = MU02Protocol.productID
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else { return nil }
+        defer { IOObjectRelease(iterator) }
+
+        var result: Int?
+        var service = IOIteratorNext(iterator)
+        while service != 0 {
+            if result == nil && isBluetooth(service) {
+                result = findBatteryPercent(service)
+            }
+            IOObjectRelease(service)
+            service = IOIteratorNext(iterator)
+        }
+        return result
+    }
+
+    private static func isBluetooth(_ service: io_registry_entry_t) -> Bool {
+        let value = IORegistryEntryCreateCFProperty(service, kIOHIDTransportKey as CFString, kCFAllocatorDefault, 0)
+        guard let transport = value?.takeRetainedValue() as? String else { return false }
+        return transport.contains("Bluetooth")
+    }
+
+    private static func findBatteryPercent(_ service: io_registry_entry_t) -> Int? {
+        let key = "BatteryPercent" as CFString
+        let down = IOOptionBits(kIORegistryIterateRecursively)
+        let up = IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)
+        for options in [down, up] {
+            if let number = IORegistryEntrySearchCFProperty(service, kIOServicePlane, key, kCFAllocatorDefault, options) as? NSNumber {
+                let percent = number.intValue
+                if percent >= 0 && percent <= 100 { return percent }
+            }
+        }
+        return nil
+    }
 }

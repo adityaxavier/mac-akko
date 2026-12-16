@@ -38,7 +38,7 @@ Package: `zsh scripts/package.sh`.
 
 ## Akko MU02 (QMK firmware)
 
-Mac-Akko also controls an Akko MU02 running the QMK port in [adityaxavier/qmk_firmware](https://github.com/adityaxavier/qmk_firmware/tree/master/keyboards/akko/mu02) (`via` keymap). It talks to the keyboard over the VIA raw HID interface, so it works over USB and the 2.4G dongle (not Bluetooth), and does not need Input Monitoring for the MU02.
+Mac-Akko also controls an Akko MU02 running the QMK port in [adityaxavier/qmk_firmware](https://github.com/adityaxavier/qmk_firmware/tree/master/keyboards/akko/mu02) (`via` keymap). It talks to the keyboard over the VIA raw HID interface, so it works over USB and the 2.4G dongle (not Bluetooth: the module offers no control channel there), and does not need Input Monitoring for the MU02. Over Bluetooth the menu bar still shows the MU02 battery level, read from macOS.
 
 When an MU02 is connected the panel shows:
 
