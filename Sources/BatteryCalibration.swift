@@ -70,7 +70,7 @@ struct BatteryCalibration {
     enum Phase: Equatable { case waiting, charging, termination, settling, ready }
     private(set) var phase: Phase = .waiting
     private(set) var reference: FullReference?
-    private(set) var message = "待标定：保持蓝牙连接并插线充电"
+    private(set) var message = "Needs calibration: stay on Bluetooth and charge with the cable"
     private var lastSeen: Date?
     private var startedCharging: Date?
     private var lastCharging: Date?
@@ -101,7 +101,7 @@ struct BatteryCalibration {
               saved.restingSeconds >= 300, saved.observedIndexRounds >= 3,
               (0...saved.fullMicrovolts / 200).contains(saved.stableRangeMicrovolts) else { return }
         reference = saved; phase = .ready
-        message = "满电基准已保存 · 通用锂电模型估算"
+        message = "Full-charge reference saved · generic lithium estimate"
     }
 
     mutating func invalidatePending() {
@@ -110,13 +110,13 @@ struct BatteryCalibration {
         sawChargingOnThisPlug = false; points = []; seenIndices = []; indexRounds = 0
         lastRaw = []; lastAccepted = nil; referenceKey = nil
         phase = reference == nil ? .waiting : .ready
-        if reference == nil { message = "标定暂停：需要连续的充电及拔线采样" }
+        if reference == nil { message = "Calibration paused: needs continuous charging and unplugged samples" }
     }
 
     mutating func suspend() {
         if phase == .settling {
             points = []; seenIndices = []; indexRounds = 0; lastRaw = []; lastAccepted = nil; lastSeen = nil
-            message = "静置中 · 唤醒键盘后继续采集稳定读数"
+            message = "Idle · wake the keyboard to keep sampling"
         } else { invalidatePending() }
     }
 
@@ -131,7 +131,7 @@ struct BatteryCalibration {
         }
         lastSeen = now
         if let start = startedSettling, phase == .settling, now.timeIntervalSince(start) > 1800 {
-            invalidatePending(); message = "拔线已超过 30 分钟 · 本次满电基准作废"
+            invalidatePending(); message = "Unplugged for over 30 min · full-charge reference discarded"
         }
         if let key = referenceKey, key != reading.calibrationKey { invalidatePending() }
         referenceKey = reading.calibrationKey
@@ -144,22 +144,22 @@ struct BatteryCalibration {
             }
             phase = .charging; sawChargingOnThisPlug = true
             lastCharging = now
-            message = "正在记录充电 · 先保持蓝牙和充电线连接"
+            message = "Recording charge · keep Bluetooth and the cable connected"
         case 5:
             if phase == .charging {
                 guard let start = startedCharging, let last = lastCharging, last.timeIntervalSince(start) >= 60 else {
-                    invalidatePending(); message = "充电记录不足一分钟 · 暂不设为满电"; return
+                    invalidatePending(); message = "Charging recorded for under a minute · not treated as full"; return
                 }
                 chargeDuration = last.timeIntervalSince(start)
                 startedTermination = now; phase = .termination
             }
             guard phase == .termination, sawChargingOnThisPlug, let start = startedTermination else {
-                message = "未记录到完整充电过程 · 暂不设为满电"
+                message = "No complete charge recorded · not treated as full"
                 return
             }
             let elapsed = now.timeIntervalSince(start)
             lastTermination = now
-            message = elapsed >= 600 ? "充电结束信号已稳定 · 请拔线并保持键盘唤醒" : "正在确认充电结束（需连续 10 分钟）"
+            message = elapsed >= 600 ? "Charge complete · unplug the cable and keep the keyboard awake" : "Confirming charge complete (10 min continuous)"
         case 0:
             latestBatteryPoint = CalibrationPoint(date: now, microvolts: reading.measuredMicrovolts)
             if phase == .termination, let start = startedTermination, let last = lastTermination, last.timeIntervalSince(start) >= 600 {
@@ -168,10 +168,10 @@ struct BatteryCalibration {
                 points = []; seenIndices = []; indexRounds = 0; lastAccepted = nil; lastRaw = []
             }
             if phase == .charging || phase == .termination {
-                invalidatePending(); message = "拔线过早，尚未取得满电基准"; return
+                invalidatePending(); message = "Unplugged too early, no full-charge reference yet"; return
             }
             guard phase == .settling, let start = startedSettling else {
-                if reference != nil { phase = .ready; message = "满电标定＋通用锂电估算 · 非电芯实测曲线" }
+                if reference != nil { phase = .ready; message = "Full-charge calibration + generic lithium estimate · not a measured cell curve" }
                 return
             }
             if let accepted = lastAccepted, now.timeIntervalSince(accepted) < 4 { return }
@@ -181,7 +181,7 @@ struct BatteryCalibration {
             if seenIndices.count == 8 { indexRounds += 1; seenIndices = [] }
             points.append(CalibrationPoint(date: now, microvolts: reading.measuredMicrovolts))
             points.removeAll { now.timeIntervalSince($0.date) > 120 }
-            message = "正在采集拔线后的稳定电压（至少 5 分钟）"
+            message = "Sampling steady voltage after unplugging (at least 5 min)"
             guard now.timeIntervalSince(start) >= 300, indexRounds >= 3 else { return }
             let window = points.filter { now.timeIntervalSince($0.date) <= 65 }
             guard window.count >= 10, let oldest = window.first, now.timeIntervalSince(oldest.date) >= 55 else { return }
@@ -192,10 +192,10 @@ struct BatteryCalibration {
             let late = Array(window.suffix(window.count / 2)).map(\.microvolts).sorted()
             guard (700_000...1_200_000).contains(full), spread <= full / 200,
                   abs(early[early.count / 2] - late[late.count / 2]) <= full / 1000 else {
-                message = "采样仍有漂移 · 继续等待稳定"; return
+                message = "Samples still drifting · waiting to settle"; return
             }
             guard let before = prechargeMicrovolts, full - before >= 5000 else {
-                message = "充电前后变化不足 · 尚不能确认这条采样可用于电量估算"
+                message = "Too little change across charging · this sample can't be used for estimates yet"
                 return
             }
             let saved = FullReference(schema: 1, created: now, calibrationKey: reading.calibrationKey,
@@ -207,10 +207,10 @@ struct BatteryCalibration {
                     try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
                     let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                     try encoder.encode(saved).write(to: fileURL, options: .atomic)
-                } catch { message = "标定保存失败 · 尚未启用百分比"; return }
+                } catch { message = "Couldn't save calibration · percentage not enabled"; return }
             }
             reference = saved; phase = .ready
-            message = "满电标定＋通用锂电估算 · 非电芯实测曲线"
+            message = "Full-charge calibration + generic lithium estimate · not a measured cell curve"
         default: invalidatePending()
         }
     }

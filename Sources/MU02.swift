@@ -58,6 +58,43 @@ enum MU02Protocol {
         SleepOption(id: 6, label: "60 min"), SleepOption(id: 7, label: "Never"),
     ]
 
+    // Dynamic keymap commands
+    static let getKeycode: UInt8 = 0x04
+    static let setKeycode: UInt8 = 0x05
+
+    /// The ISO key between Left Shift and Z (§ ± on macOS). Matrix row 4, column 1.
+    static let isoKey = (row: UInt8(4), col: UInt8(1))
+    /// Base layers: 0 = Windows, 2 = Mac (selected by the switch on the keyboard).
+    static let windowsLayer: UInt8 = 0
+    static let macLayer: UInt8 = 2
+
+    /// A choice for the ISO key, with the QMK keycode for the Windows and Mac base layers.
+    struct KeyOption: Identifiable {
+        let id: String
+        let label: String
+        let windows: UInt16
+        let mac: UInt16
+    }
+    static let isoKeyOptions: [KeyOption] = [
+        KeyOption(id: "default", label: "§ ± (default)", windows: 0x0064, mac: 0x0064),
+        KeyOption(id: "grave", label: "` ~", windows: 0x0035, mac: 0x0035),
+        KeyOption(id: "lshift", label: "Left Shift", windows: 0x00E1, mac: 0x00E1),
+        KeyOption(id: "fn", label: "Fn", windows: 0x5221, mac: 0x5223), // MO(1) / MO(3)
+        KeyOption(id: "esc", label: "Escape", windows: 0x0029, mac: 0x0029),
+        KeyOption(id: "delete", label: "Forward Delete", windows: 0x004C, mac: 0x004C),
+        KeyOption(id: "caps", label: "Caps Lock", windows: 0x0039, mac: 0x0039),
+        KeyOption(id: "cmd", label: "Cmd / Win", windows: 0x00E3, mac: 0x00E3),
+        KeyOption(id: "alt", label: "Option / Alt", windows: 0x00E2, mac: 0x00E2),
+        KeyOption(id: "ctrl", label: "Control", windows: 0x00E0, mac: 0x00E0),
+        KeyOption(id: "mute", label: "Mute", windows: 0x00A8, mac: 0x00A8),
+        KeyOption(id: "play", label: "Play / Pause", windows: 0x00AE, mac: 0x00AE),
+        KeyOption(id: "shot", label: "Screenshot", windows: 0x0A16, mac: 0x0A21), // Win+Shift+S / Cmd+Shift+4
+        KeyOption(id: "none", label: "Nothing", windows: 0x0000, mac: 0x0000),
+    ]
+    static func isoKeyOption(mac keycode: UInt16) -> KeyOption? {
+        isoKeyOptions.first { $0.mac == keycode }
+    }
+
     static func connectionLabel(_ value: UInt8) -> String {
         switch value {
         case 0: return "USB"
@@ -115,6 +152,7 @@ final class MU02Controller: ObservableObject {
     @Published private(set) var speed: Int = 0
     @Published private(set) var hue: Int = 0
     @Published private(set) var saturation: Int = 255
+    @Published private(set) var isoKeyCode: UInt16 = 0x0064 // Mac layer keycode
 
     private var device: IOHIDDevice?
     private var generation = 0
@@ -239,6 +277,9 @@ final class MU02Controller: ObservableObject {
             effect = mode[0]
             if effect != 0 { lastEffect = effect }
             speed = Int(rate[0])
+            let key = MU02Protocol.isoKey
+            let mapped = try await transact([MU02Protocol.getKeycode, MU02Protocol.macLayer, key.row, key.col], token: token)
+            isoKeyCode = UInt16(mapped[4]) << 8 | UInt16(mapped[5])
             hue = Int(color[0]); saturation = Int(color[1])
             try check(token)
             ready = true
@@ -298,6 +339,19 @@ final class MU02Controller: ObservableObject {
     func setColor(hue h: Int, saturation s: Int) {
         let hv = UInt8(clamping: h), sv = UInt8(clamping: s)
         applyLighting(MU02Protocol.rgbColor, [hv, sv]) { [self] in hue = Int(hv); saturation = Int(sv) }
+    }
+
+    func setISOKey(_ option: MU02Protocol.KeyOption) {
+        guard ready else { return }
+        enqueue("Applying…") { [self] token in
+            let key = MU02Protocol.isoKey
+            for (layer, code) in [(MU02Protocol.windowsLayer, option.windows), (MU02Protocol.macLayer, option.mac)] {
+                _ = try await transact([MU02Protocol.setKeycode, layer, key.row, key.col, UInt8(code >> 8), UInt8(code & 0xFF)], token: token)
+            }
+            try check(token)
+            isoKeyCode = option.mac
+            message = "Saved"
+        }
     }
 
     func setSleep(_ index: UInt8) {
@@ -400,6 +454,20 @@ struct MU02View: View {
                         }
                     }.labelsHidden().frame(width: 110).disabled(!editable)
                 }
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Key next to Z").font(.system(size: 12, weight: .medium))
+                        Text("Applies to the Windows and Mac layouts").font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { MU02Protocol.isoKeyOption(mac: keyboard.isoKeyCode)?.id ?? "custom" },
+                        set: { id in if let option = MU02Protocol.isoKeyOptions.first(where: { $0.id == id }) { keyboard.setISOKey(option) } }
+                    )) {
+                        ForEach(MU02Protocol.isoKeyOptions) { option in Text(option.label).tag(option.id) }
+                        if MU02Protocol.isoKeyOption(mac: keyboard.isoKeyCode) == nil { Text("Custom").tag("custom") }
+                    }.labelsHidden().frame(width: 140).disabled(!editable)
+                }
                 HStack(spacing: 8) {
                     Text(keyboard.message).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
                     Spacer(minLength: 4)
@@ -461,5 +529,9 @@ func testMU02Protocol() {
     precondition(MU02Protocol.matches(MU02Protocol.packet([0x01, 0x00, 0x0D]), version))
     precondition(MU02Protocol.sleepOptions.count == 8 && Set(MU02Protocol.sleepOptions.map { $0.id }).count == 8)
     precondition(MU02Protocol.connectionLabel(6) == "2.4G")
+    precondition(Set(MU02Protocol.isoKeyOptions.map { $0.id }).count == MU02Protocol.isoKeyOptions.count)
+    precondition(MU02Protocol.isoKeyOption(mac: 0x0064)?.id == "default")
+    let getKey = MU02Protocol.packet([MU02Protocol.getKeycode, 2, 4, 1])
+    precondition(MU02Protocol.matches(MU02Protocol.packet([0x04, 2, 4, 1, 0x00, 0x64]), getKey))
     print("PASS: MU02 VIA framing, reply matching and option tables")
 }

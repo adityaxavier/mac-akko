@@ -25,6 +25,6 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSInputMonitoringUsageDescription</key>
-	<string>读取 Alice 键盘的电量和灯光设置响应。</string>
+	<string>Reads battery level and lighting responses from the keyboard.</string>
 </dict>
 </plist>
