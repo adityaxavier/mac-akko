@@ -32,7 +32,13 @@ struct BatteryView: View {
     var quit: () -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hoveredEffect: Int?
+    // State is held without the @State macro so the app also builds with Command Line
+    // Tools alone, which ship without the SwiftUIMacros plugin on newer SDKs.
+    private var hoverState = State<Int?>(initialValue: nil)
+    private var hoveredEffect: Int? {
+        get { hoverState.wrappedValue }
+        nonmutating set { hoverState.wrappedValue = newValue }
+    }
     private let amber = Color(red: 0.79, green: 0.53, blue: 0.12)
     private var enabled: Bool { lights.isOn(0) }
     private var editable: Bool { lights.ready && !lights.busy }
@@ -111,19 +117,15 @@ struct BatteryView: View {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 4), spacing: 7) {
                             ForEach(LightProtocol.effects(0), id: \.id) { effect in
                                 let selected = lights.ready && lights.effect(0) == effect.id
-                                let playing = enabled && !reduceMotion && (hoveredEffect == effect.id || (hoveredEffect == nil && selected))
-                                Button { lights.setEffect(effect.id, channel: 0) } label: {
-                                    VStack(spacing: 8) {
-                                        EffectKeys(effect: effect.id, time: playing ? timeline.date.timeIntervalSinceReferenceDate : 0.8)
-                                            .frame(height: 28).opacity(enabled ? 1 : 0.4)
-                                        Text(effect.name).font(.system(size: 11, weight: selected ? .semibold : .regular))
-                                            .foregroundStyle(selected ? Color.primary : Color.secondary)
-                                    }.frame(maxWidth: .infinity).padding(.vertical, 11).padding(.horizontal, 5)
-                                        .background(selected ? amber.opacity(0.09) : surface, in: RoundedRectangle(cornerRadius: 10))
-                                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? amber.opacity(0.65) : Color.primary.opacity(hoveredEffect == effect.id ? 0.18 : 0.05), lineWidth: selected ? 1.5 : 1))
-                                }.buttonStyle(.plain).disabled(!editable || !enabled)
-                                    .onHover { hoveredEffect = $0 ? effect.id : (hoveredEffect == effect.id ? nil : hoveredEffect) }
-                                    .accessibilityLabel("\(effect.name) effect").accessibilityValue(selected ? "Selected" : "Not selected")
+                                let hovered = hoveredEffect == effect.id
+                                let playing = enabled && !reduceMotion && (hovered || (hoveredEffect == nil && selected))
+                                EffectCell(effect: effect, selected: selected, hovered: hovered, enabled: enabled,
+                                           time: playing ? timeline.date.timeIntervalSinceReferenceDate : 0.8,
+                                           accent: amber, surface: surface) { lights.setEffect(effect.id, channel: 0) }
+                                    .disabled(!editable || !enabled)
+                                    .onHover { inside in
+                                        if inside { hoveredEffect = effect.id } else if hoveredEffect == effect.id { hoveredEffect = nil }
+                                    }
                             }
                         }
                     }
@@ -161,6 +163,44 @@ struct BatteryView: View {
         if state.sleeping { return "Keyboard asleep, press a key to update" }
         if !state.hasFullReference { return "Waiting for battery calibration" }
         return "Reading battery…"
+    }
+}
+
+/// One effect tile. Split out of BatteryView so the type checker can handle the panel.
+struct EffectCell: View {
+    let effect: LightProtocol.Effect
+    let selected: Bool
+    let hovered: Bool
+    let enabled: Bool
+    let time: Double
+    let accent: Color
+    let surface: Color
+    let action: () -> Void
+
+    var body: some View {
+        let weight: Font.Weight = selected ? .semibold : .regular
+        let textColor: Color = selected ? .primary : .secondary
+        let fill: Color = selected ? accent.opacity(0.09) : surface
+        let border: Color = selected ? accent.opacity(0.65) : Color.primary.opacity(hovered ? 0.18 : 0.05)
+        let borderWidth: CGFloat = selected ? 1.5 : 1
+        return Button(action: action) {
+            VStack(spacing: 8) {
+                EffectKeys(effect: effect.id, time: time)
+                    .frame(height: 28)
+                    .opacity(enabled ? 1 : 0.4)
+                Text(effect.name)
+                    .font(.system(size: 11, weight: weight))
+                    .foregroundStyle(textColor)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 11)
+            .padding(.horizontal, 5)
+            .background(fill, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(border, lineWidth: borderWidth))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(effect.name) effect")
+        .accessibilityValue(selected ? "Selected" : "Not selected")
     }
 }
 

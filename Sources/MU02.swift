@@ -371,9 +371,22 @@ struct MU02View: View {
     @ObservedObject var keyboard: MU02Controller
     var quit: () -> Void
     @Environment(\.colorScheme) private var scheme
-    @State private var brightnessDraft: Double = 0
-    @State private var speedDraft: Double = 0
-    @State private var hueDraft: Double = 0
+    // Held without the @State macro so the app builds with Command Line Tools alone.
+    private var brightnessState = State<Double>(initialValue: 0)
+    private var speedState = State<Double>(initialValue: 0)
+    private var hueState = State<Double>(initialValue: 0)
+    private var brightnessDraft: Double {
+        get { brightnessState.wrappedValue }
+        nonmutating set { brightnessState.wrappedValue = newValue }
+    }
+    private var speedDraft: Double {
+        get { speedState.wrappedValue }
+        nonmutating set { speedState.wrappedValue = newValue }
+    }
+    private var hueDraft: Double {
+        get { hueState.wrappedValue }
+        nonmutating set { hueState.wrappedValue = newValue }
+    }
     private let accent = Color(red: 0.79, green: 0.53, blue: 0.12)
     private var editable: Bool { keyboard.ready && !keyboard.busy }
     private var surface: Color { scheme == .dark ? Color.white.opacity(0.065) : Color.white.opacity(0.85) }
@@ -381,101 +394,12 @@ struct MU02View: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 7) {
-                    Image(systemName: "keyboard").foregroundStyle(.secondary)
-                    Text("Akko MU02").font(.system(size: 14, weight: .semibold))
-                    Spacer()
-                    Circle().fill(keyboard.connected ? Color.green : Color.secondary.opacity(0.45)).frame(width: 5, height: 5)
-                    Text(keyboard.connected ? MU02Protocol.connectionLabel(keyboard.connection) : "Not connected")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-                HStack(alignment: .center) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(keyboard.batteryText)
-                            .font(.system(size: 38, weight: .semibold, design: .rounded)).monospacedDigit()
-                        Text(keyboard.batteryValid ? keyboard.chargeLabel : "Waiting for the battery reading")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: keyboard.chargeState != 0 ? "powerplug.fill" : batterySymbol)
-                        .font(.system(size: 24, weight: .light)).foregroundStyle(.secondary)
-                }
-                Divider().opacity(0.6)
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Lighting").font(.system(size: 15, weight: .semibold))
-                        Text(keyboard.ready ? (keyboard.lightsOn ? "On" : "Off") : "Waiting for keyboard")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button { keyboard.setLights(!keyboard.lightsOn) } label: {
-                        Image(systemName: keyboard.lightsOn ? "lightbulb.fill" : "lightbulb")
-                            .font(.system(size: 21, weight: .medium))
-                            .foregroundStyle(keyboard.lightsOn ? accent : Color.secondary)
-                            .frame(width: 44, height: 44)
-                            .background(keyboard.lightsOn ? accent.opacity(0.14) : surface, in: Circle())
-                    }.buttonStyle(.plain).disabled(!editable)
-                        .help(keyboard.lightsOn ? "Turn lighting off" : "Turn lighting on")
-                }
-                slider("Brightness", value: $brightnessDraft, range: 0...255) { keyboard.setBrightness(Int($0)) }
-                slider("Speed", value: $speedDraft, range: 0...255) { keyboard.setSpeed(Int($0)) }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Colour").font(.system(size: 12, weight: .medium))
-                    HStack(spacing: 10) {
-                        Slider(value: $hueDraft, in: 0...255, onEditingChanged: { editing in
-                            if !editing { keyboard.setColor(hue: Int(hueDraft), saturation: 255) }
-                        }).disabled(!editable || !keyboard.lightsOn)
-                        Circle().fill(Color(hue: hueDraft / 255, saturation: 0.8, brightness: 0.95)).frame(width: 16, height: 16)
-                        Button("White") { keyboard.setColor(hue: Int(hueDraft), saturation: 0) }
-                            .font(.system(size: 11)).disabled(!editable || !keyboard.lightsOn)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Effect").font(.system(size: 12, weight: .medium))
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
-                        ForEach(MU02Protocol.effects) { effect in
-                            let selected = keyboard.effect == effect.id
-                            Button { keyboard.setEffect(effect.id) } label: {
-                                Text(effect.name).font(.system(size: 11, weight: selected ? .semibold : .regular))
-                                    .frame(maxWidth: .infinity).padding(.vertical, 8)
-                                    .background(selected ? accent.opacity(0.12) : surface, in: RoundedRectangle(cornerRadius: 8))
-                                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? accent.opacity(0.65) : Color.primary.opacity(0.06)))
-                            }.buttonStyle(.plain).disabled(!editable)
-                        }
-                    }
-                }
-                Divider().opacity(0.6)
-                HStack {
-                    Text("Sleep on battery after").font(.system(size: 12, weight: .medium))
-                    Spacer()
-                    Picker("", selection: Binding(get: { keyboard.sleepIndex }, set: { keyboard.setSleep($0) })) {
-                        ForEach(MU02Protocol.sleepOptions) { option in
-                            Text(option.label).tag(option.id)
-                        }
-                    }.labelsHidden().frame(width: 110).disabled(!editable)
-                }
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Key next to Z").font(.system(size: 12, weight: .medium))
-                        Text("Applies to the Windows and Mac layouts").font(.system(size: 10)).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Picker("", selection: Binding(
-                        get: { MU02Protocol.isoKeyOption(mac: keyboard.isoKeyCode)?.id ?? "custom" },
-                        set: { id in if let option = MU02Protocol.isoKeyOptions.first(where: { $0.id == id }) { keyboard.setISOKey(option) } }
-                    )) {
-                        ForEach(MU02Protocol.isoKeyOptions) { option in Text(option.label).tag(option.id) }
-                        if MU02Protocol.isoKeyOption(mac: keyboard.isoKeyCode) == nil { Text("Custom").tag("custom") }
-                    }.labelsHidden().frame(width: 140).disabled(!editable)
-                }
-                HStack(spacing: 8) {
-                    Text(keyboard.message).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
-                    Spacer(minLength: 4)
-                    Button { keyboard.refresh() } label: { Image(systemName: "arrow.clockwise").frame(width: 24, height: 24) }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Refresh").disabled(keyboard.busy)
-                    Button(action: quit) { Image(systemName: "power").frame(width: 24, height: 24) }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Quit")
-                }.frame(minHeight: 26)
+                headerSection
+                batterySection
+                lightingSection
+                effectSection
+                settingsSection
+                footerSection
             }.padding(20)
         }.scrollIndicators(.hidden)
             .background(scheme == .dark ? Color(nsColor: .windowBackgroundColor) : Color(red: 0.965, green: 0.965, blue: 0.975))
@@ -484,6 +408,119 @@ struct MU02View: View {
             .onChange(of: keyboard.brightness) { _, _ in syncDrafts() }
             .onChange(of: keyboard.speed) { _, _ in syncDrafts() }
             .onChange(of: keyboard.hue) { _, _ in syncDrafts() }
+    }
+
+    @ViewBuilder private var headerSection: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "keyboard").foregroundStyle(.secondary)
+            Text("Akko MU02").font(.system(size: 14, weight: .semibold))
+            Spacer()
+            Circle().fill(keyboard.connected ? Color.green : Color.secondary.opacity(0.45)).frame(width: 5, height: 5)
+            Text(keyboard.connected ? MU02Protocol.connectionLabel(keyboard.connection) : "Not connected")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var batterySection: some View {
+        HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(keyboard.batteryText)
+                    .font(.system(size: 38, weight: .semibold, design: .rounded)).monospacedDigit()
+                Text(keyboard.batteryValid ? keyboard.chargeLabel : "Waiting for the battery reading")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Image(systemName: keyboard.chargeState != 0 ? "powerplug.fill" : batterySymbol)
+                .font(.system(size: 24, weight: .light)).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var lightingSection: some View {
+        Divider().opacity(0.6)
+        HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Lighting").font(.system(size: 15, weight: .semibold))
+                Text(keyboard.ready ? (keyboard.lightsOn ? "On" : "Off") : "Waiting for keyboard")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button { keyboard.setLights(!keyboard.lightsOn) } label: {
+                Image(systemName: keyboard.lightsOn ? "lightbulb.fill" : "lightbulb")
+                    .font(.system(size: 21, weight: .medium))
+                    .foregroundStyle(keyboard.lightsOn ? accent : Color.secondary)
+                    .frame(width: 44, height: 44)
+                    .background(keyboard.lightsOn ? accent.opacity(0.14) : surface, in: Circle())
+            }.buttonStyle(.plain).disabled(!editable)
+                .help(keyboard.lightsOn ? "Turn lighting off" : "Turn lighting on")
+        }
+        slider("Brightness", value: brightnessState.projectedValue, range: 0...255) { keyboard.setBrightness(Int($0)) }
+        slider("Speed", value: speedState.projectedValue, range: 0...255) { keyboard.setSpeed(Int($0)) }
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Colour").font(.system(size: 12, weight: .medium))
+            HStack(spacing: 10) {
+                Slider(value: hueState.projectedValue, in: 0...255, onEditingChanged: { editing in
+                    if !editing { keyboard.setColor(hue: Int(hueDraft), saturation: 255) }
+                }).disabled(!editable || !keyboard.lightsOn)
+                Circle().fill(Color(hue: hueDraft / 255, saturation: 0.8, brightness: 0.95)).frame(width: 16, height: 16)
+                Button("White") { keyboard.setColor(hue: Int(hueDraft), saturation: 0) }
+                    .font(.system(size: 11)).disabled(!editable || !keyboard.lightsOn)
+            }
+        }
+    }
+
+    @ViewBuilder private var effectSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Effect").font(.system(size: 12, weight: .medium))
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+                ForEach(MU02Protocol.effects) { effect in
+                    let selected = keyboard.effect == effect.id
+                    Button { keyboard.setEffect(effect.id) } label: {
+                        Text(effect.name).font(.system(size: 11, weight: selected ? .semibold : .regular))
+                            .frame(maxWidth: .infinity).padding(.vertical, 8)
+                            .background(selected ? accent.opacity(0.12) : surface, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? accent.opacity(0.65) : Color.primary.opacity(0.06)))
+                    }.buttonStyle(.plain).disabled(!editable)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var settingsSection: some View {
+        Divider().opacity(0.6)
+        HStack {
+            Text("Sleep on battery after").font(.system(size: 12, weight: .medium))
+            Spacer()
+            Picker("", selection: Binding(get: { keyboard.sleepIndex }, set: { keyboard.setSleep($0) })) {
+                ForEach(MU02Protocol.sleepOptions) { option in
+                    Text(option.label).tag(option.id)
+                }
+            }.labelsHidden().frame(width: 110).disabled(!editable)
+        }
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Key next to Z").font(.system(size: 12, weight: .medium))
+                Text("Applies to the Windows and Mac layouts").font(.system(size: 10)).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Picker("", selection: Binding(
+                get: { MU02Protocol.isoKeyOption(mac: keyboard.isoKeyCode)?.id ?? "custom" },
+                set: { id in if let option = MU02Protocol.isoKeyOptions.first(where: { $0.id == id }) { keyboard.setISOKey(option) } }
+            )) {
+                ForEach(MU02Protocol.isoKeyOptions) { option in Text(option.label).tag(option.id) }
+                if MU02Protocol.isoKeyOption(mac: keyboard.isoKeyCode) == nil { Text("Custom").tag("custom") }
+            }.labelsHidden().frame(width: 140).disabled(!editable)
+        }
+    }
+
+    @ViewBuilder private var footerSection: some View {
+        HStack(spacing: 8) {
+            Text(keyboard.message).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
+            Spacer(minLength: 4)
+            Button { keyboard.refresh() } label: { Image(systemName: "arrow.clockwise").frame(width: 24, height: 24) }
+                .buttonStyle(.plain).foregroundStyle(.secondary).help("Refresh").disabled(keyboard.busy)
+            Button(action: quit) { Image(systemName: "power").frame(width: 24, height: 24) }
+                .buttonStyle(.plain).foregroundStyle(.secondary).help("Quit")
+        }.frame(minHeight: 26)
     }
 
     private var batterySymbol: String {
