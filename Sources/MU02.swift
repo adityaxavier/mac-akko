@@ -50,9 +50,12 @@ enum MU02Protocol {
         Effect(id: 45, name: "Custom"),
     ]
 
-    static let sleepOptions: [(index: UInt8, label: String)] = [
-        (1, "1 min"), (2, "3 min"), (3, "5 min"), (0, "10 min"),
-        (4, "15 min"), (5, "30 min"), (6, "60 min"), (7, "Never"),
+    struct SleepOption: Identifiable { let id: UInt8; let label: String }
+    static let sleepOptions: [SleepOption] = [
+        SleepOption(id: 1, label: "1 min"), SleepOption(id: 2, label: "3 min"),
+        SleepOption(id: 3, label: "5 min"), SleepOption(id: 0, label: "10 min"),
+        SleepOption(id: 4, label: "15 min"), SleepOption(id: 5, label: "30 min"),
+        SleepOption(id: 6, label: "60 min"), SleepOption(id: 7, label: "Never"),
     ]
 
     static func connectionLabel(_ value: UInt8) -> String {
@@ -226,12 +229,16 @@ final class MU02Controller: ObservableObject {
             _ = try await transact([MU02Protocol.getProtocolVersion], token: token)
             try await readStatus(token)
             let k = MU02Protocol.keyboardChannel, m = MU02Protocol.rgbMatrixChannel
-            sleepIndex = try await get(k, MU02Protocol.sleepTimeout, token: token)[0]
-            brightness = Int(try await get(m, MU02Protocol.rgbBrightness, token: token)[0])
-            effect = try await get(m, MU02Protocol.rgbEffect, token: token)[0]
-            if effect != 0 { lastEffect = effect }
-            speed = Int(try await get(m, MU02Protocol.rgbSpeed, token: token)[0])
+            let sleep = try await get(k, MU02Protocol.sleepTimeout, token: token)
+            let level = try await get(m, MU02Protocol.rgbBrightness, token: token)
+            let mode = try await get(m, MU02Protocol.rgbEffect, token: token)
+            let rate = try await get(m, MU02Protocol.rgbSpeed, token: token)
             let color = try await get(m, MU02Protocol.rgbColor, token: token)
+            sleepIndex = sleep[0]
+            brightness = Int(level[0])
+            effect = mode[0]
+            if effect != 0 { lastEffect = effect }
+            speed = Int(rate[0])
             hue = Int(color[0]); saturation = Int(color[1])
             try check(token)
             ready = true
@@ -247,10 +254,14 @@ final class MU02Controller: ObservableObject {
 
     private func readStatus(_ token: Int) async throws {
         let k = MU02Protocol.keyboardChannel
-        batteryValid = try await get(k, MU02Protocol.batteryValid, token: token)[0] == 1
-        battery = Int(try await get(k, MU02Protocol.battery, token: token)[0])
-        chargeState = try await get(k, MU02Protocol.chargeState, token: token)[0]
-        connection = try await get(k, MU02Protocol.connection, token: token)[0]
+        let valid = try await get(k, MU02Protocol.batteryValid, token: token)
+        let level = try await get(k, MU02Protocol.battery, token: token)
+        let charge = try await get(k, MU02Protocol.chargeState, token: token)
+        let link = try await get(k, MU02Protocol.connection, token: token)
+        batteryValid = valid[0] == 1
+        battery = Int(level[0])
+        chargeState = charge[0]
+        connection = link[0]
     }
 
     private func applyLighting(_ value: UInt8, _ data: [UInt8], update: @escaping @MainActor () -> Void) {
@@ -357,9 +368,9 @@ struct MU02View: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Colour").font(.system(size: 12, weight: .medium))
                     HStack(spacing: 10) {
-                        Slider(value: $hueDraft, in: 0...255) { editing in
+                        Slider(value: $hueDraft, in: 0...255, onEditingChanged: { editing in
                             if !editing { keyboard.setColor(hue: Int(hueDraft), saturation: 255) }
-                        }.disabled(!editable || !keyboard.lightsOn)
+                        }).disabled(!editable || !keyboard.lightsOn)
                         Circle().fill(Color(hue: hueDraft / 255, saturation: 0.8, brightness: 0.95)).frame(width: 16, height: 16)
                         Button("White") { keyboard.setColor(hue: Int(hueDraft), saturation: 0) }
                             .font(.system(size: 11)).disabled(!editable || !keyboard.lightsOn)
@@ -384,8 +395,8 @@ struct MU02View: View {
                     Text("Sleep on battery after").font(.system(size: 12, weight: .medium))
                     Spacer()
                     Picker("", selection: Binding(get: { keyboard.sleepIndex }, set: { keyboard.setSleep($0) })) {
-                        ForEach(MU02Protocol.sleepOptions, id: \.index) { option in
-                            Text(option.label).tag(option.index)
+                        ForEach(MU02Protocol.sleepOptions) { option in
+                            Text(option.label).tag(option.id)
                         }
                     }.labelsHidden().frame(width: 110).disabled(!editable)
                 }
@@ -432,9 +443,9 @@ struct MU02View: View {
                 Text(keyboard.ready ? "\(Int(value.wrappedValue * 100 / 255))%" : "—")
                     .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
             }
-            Slider(value: value, in: range) { editing in
+            Slider(value: value, in: range, onEditingChanged: { editing in
                 if !editing { commit(value.wrappedValue) }
-            }.disabled(!editable || !keyboard.lightsOn)
+            }).disabled(!editable || !keyboard.lightsOn)
         }
     }
 }
@@ -448,7 +459,7 @@ func testMU02Protocol() {
     precondition(!MU02Protocol.matches(other, request))
     let version = MU02Protocol.packet([MU02Protocol.getProtocolVersion])
     precondition(MU02Protocol.matches(MU02Protocol.packet([0x01, 0x00, 0x0D]), version))
-    precondition(MU02Protocol.sleepOptions.count == 8 && Set(MU02Protocol.sleepOptions.map(\.index)).count == 8)
+    precondition(MU02Protocol.sleepOptions.count == 8 && Set(MU02Protocol.sleepOptions.map { $0.id }).count == 8)
     precondition(MU02Protocol.connectionLabel(6) == "2.4G")
     print("PASS: MU02 VIA framing, reply matching and option tables")
 }
